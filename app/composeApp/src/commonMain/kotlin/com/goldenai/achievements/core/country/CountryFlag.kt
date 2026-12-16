@@ -1,14 +1,15 @@
 package com.goldenai.achievements.core.country
 
 /**
- * Converts an ISO 3166-1 alpha-2 country code to its flag emoji.
+ * Converts an ISO 3166-1 alpha-2 or alpha-3 country code to its flag emoji.
  *
  * Country codes come from the GeoNames catalog and are normally already
  * normalized to two uppercase letters. Invalid or missing values return a
  * neutral globe fallback instead of producing an unrelated symbol.
  */
 fun countryFlagEmoji(countryCode: String?): String {
-    val code = countryCode?.trim()?.uppercase()
+    val raw = countryCode?.trim()?.uppercase()
+    val code = if (raw != null && raw.length == 3) iso3ToIso2[raw] else raw
     if (code == null || code.length != 2 || code.any { it !in 'A'..'Z' }) {
         return "🌍"
     }

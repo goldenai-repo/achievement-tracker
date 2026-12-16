@@ -12,6 +12,10 @@ dependencies = [
     "uvicorn[standard]>=0.34,<1.0",
 ]
 
+[project.optional-dependencies]
+# Only for scripts/build_category_catalogs.py (offline catalog builds).
+pipeline = ["shapely>=2.0,<3.0"]
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"

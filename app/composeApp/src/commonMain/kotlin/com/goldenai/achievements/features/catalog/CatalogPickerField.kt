@@ -23,7 +23,9 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
+import com.goldenai.achievements.core.country.countryFlagEmoji
 import com.goldenai.achievements.features.api.CatalogPlace
+import com.goldenai.achievements.ui.EmojiText
 
 /** Shared country/admin1 picker used by Explore and Check-in. */
 @Composable
@@ -100,14 +102,25 @@ fun CatalogPickerField(
                     // crash as soon as the field is opened.
                     places.forEach { place ->
                         DropdownMenuItem(
+                            leadingIcon = if (place.kind == "country") {
+                                { EmojiText(countryFlagEmoji(place.code), style = MaterialTheme.typography.titleLarge) }
+                            } else {
+                                null
+                            },
                             text = {
                                 Column {
                                     Text(place.name)
-                                    Text(
-                                        place.code,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    // Internal slugs such as "JPN-kyoto-prefecture"
+                                    // are not useful to people; show context instead.
+                                    val secondary = listOfNotNull(place.localName, place.subtitle)
+                                        .joinToString(" · ")
+                                    if (secondary.isNotBlank()) {
+                                        Text(
+                                            secondary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             },
                             onClick = { onSelect(place) },

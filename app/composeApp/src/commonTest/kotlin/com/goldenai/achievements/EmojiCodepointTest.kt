@@ -21,7 +21,8 @@ class EmojiCodepointTest {
             AchievementType.WildlifePlant.emoji, // U+1F33F
             AchievementType.EntertainmentMovie.emoji, // U+1F3AC
             AchievementType.CulinaryMichelin.emoji, // U+2B50
-            AchievementType.HeritageUnesco.emoji, // U+1F3EF
+            AchievementType.WildlifeBird.emoji, // U+1F426
+            AchievementType.HeritageUnescoTentative.emoji, // U+1F4DC
         )
         presentationYes.forEach { emoji ->
             assertFalse(emoji.any { it.code == 0xFE0F }, "unexpected FE0F in $emoji")
@@ -35,7 +36,9 @@ class EmojiCodepointTest {
         val withVs16 = listOf(
             AchievementType.GeographyState.emoji, // U+1F5FA U+FE0F
             AchievementType.GeographyCity.emoji, // U+1F3D9 U+FE0F
-            AchievementType.CultureMuseum.emoji, // U+1F3DB U+FE0F
+            AchievementType.GeographyAdmin2.emoji, // U+1F3D8 U+FE0F
+            AchievementType.HeritageUnesco.emoji, // U+1F3DB U+FE0F
+            AchievementType.CultureMuseum.emoji, // U+1F5BC U+FE0F
         )
         withVs16.forEach { emoji ->
             assertTrue(emoji.any { it.code == 0xFE0F }, "expected FE0F in $emoji")
@@ -54,5 +57,14 @@ class EmojiCodepointTest {
         assertEquals(0xDDFA, us[1].code)
         assertEquals(0xD83C, us[2].code)
         assertEquals(0xDDF8, us[3].code)
+    }
+}
+
+class CountryFlagIso3Test {
+    @Test
+    fun `alpha-3 codes from the geoBoundaries catalog map to flags`() {
+        assertEquals(countryFlagEmoji("US"), countryFlagEmoji("USA"))
+        assertEquals(countryFlagEmoji("CN"), countryFlagEmoji("CHN"))
+        assertEquals("🌍", countryFlagEmoji("ZZZ"))
     }
 }

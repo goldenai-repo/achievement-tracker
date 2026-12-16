@@ -59,9 +59,15 @@ def main() -> None:
 
     if not args.dry_run:
         init_db()
+        from datetime import datetime, timezone
+
+        from sqlalchemy import select
+
+        now = datetime.now(timezone.utc)
         with SessionLocal() as session:
-            for record in records:
-                entity = session.get(CatalogEntity, record["id"])
+            existing = set(session.scalars(select(CatalogEntity.id)))
+            inserts: list[dict[str, Any]] = []
+            for index, record in enumerate(records, start=1):
                 values = {
                     "kind": record["kind"],
                     "code": record["code"],
@@ -74,20 +80,27 @@ def main() -> None:
                     "latitude": record.get("latitude"),
                     "longitude": record.get("longitude"),
                     "metadata_json": record.get("metadata") or {},
+                    "search_text": record.get("search_text"),
+                    "rank_score": record.get("rank_score") or 0.0,
                     "active": record.get("active", True),
                 }
-                if entity is None:
-                    from datetime import datetime, timezone
-
-                    now = datetime.now(timezone.utc)
-                    entity = CatalogEntity(id=record["id"], created_at=now, updated_at=now, **values)
-                    session.add(entity)
-                else:
+                if record["id"] in existing:
+                    entity = session.get(CatalogEntity, record["id"])
                     for field, value in values.items():
                         setattr(entity, field, value)
-                    from datetime import datetime, timezone
-
-                    entity.updated_at = datetime.now(timezone.utc)
+                    entity.updated_at = now
+                else:
+                    inserts.append(
+                        {"id": record["id"], "created_at": now, "updated_at": now, **values}
+                    )
+                    existing.add(record["id"])
+                if len(inserts) >= 2000:
+                    session.bulk_insert_mappings(CatalogEntity, inserts)
+                    inserts.clear()
+                if index % 2000 == 0:
+                    session.commit()
+            if inserts:
+                session.bulk_insert_mappings(CatalogEntity, inserts)
             session.commit()
         result["imported"] = len(records)
 

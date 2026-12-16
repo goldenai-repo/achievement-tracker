@@ -1,7 +1,7 @@
 package com.goldenai.achievements.ui
 
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -16,6 +16,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.goldenai.achievements.core.model.AchievementType
 import com.goldenai.achievements.di.AppGraph
 import com.goldenai.achievements.features.achievements.presentation.CheckInFormScreen
 import com.goldenai.achievements.features.achievements.presentation.HomeScreen
@@ -91,7 +92,7 @@ fun App() {
         Scaffold(
             bottomBar = {
                 if (onTab) {
-                    NavigationBar {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest) {
                         NavigationBarItem(
                             selected = onHome,
                             onClick = { navigateToTab(HomeRoute) },
@@ -127,9 +128,13 @@ fun App() {
             },
             floatingActionButton = {
                 if (onHome || onList) {
-                    FloatingActionButton(onClick = { navController.navigate(FormRoute()) }) {
-                        Text("＋", style = MaterialTheme.typography.headlineMedium)
-                    }
+                    ExtendedFloatingActionButton(
+                        onClick = { navController.navigate(FormRoute()) },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        icon = { Text("＋", style = MaterialTheme.typography.titleLarge) },
+                        text = { Text("Add") },
+                    )
                 }
             },
         ) { padding ->
@@ -143,10 +148,13 @@ fun App() {
                         onBackupClick = { navigateToTab(AccountRoute) },
                         onOpenLog = { navigateToList() },
                         onCategoryClick = { typeKey ->
-                            val filter = if (typeKey.startsWith("geography.")) {
-                                "geography"
-                            } else {
-                                typeKey.substringBefore('.')
+                            // Countries/provinces open the country directory; every
+                            // other collection opens its own filtered list.
+                            val filter = when (typeKey) {
+                                AchievementType.GeographyCountry.key,
+                                AchievementType.GeographyState.key,
+                                -> "geography"
+                                else -> typeKey
                             }
                             navigateToList(filter)
                         },

@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.goldenai.achievements.core.AppResult
 import com.goldenai.achievements.core.model.Achievement
+import com.goldenai.achievements.core.model.AchievementType
 import com.goldenai.achievements.core.nowEpochMillis
 import com.goldenai.achievements.di.AppGraph
 import com.goldenai.achievements.features.achievements.data.AchievementRepository
@@ -28,14 +29,22 @@ import kotlinx.coroutines.launch
 
 class HomeViewModel(repo: AchievementRepository) : ViewModel() {
     val summary = repo.summary
-    val counts: StateFlow<Map<String, Long>> = repo.watchCountsByType()
+    val categories = repo.categories
+    val uniqueCounts: StateFlow<Map<String, Long>> = repo.watchUniqueCountsByType()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    val checkinCount: StateFlow<Long> = repo.watchCountAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
+    val countryCount: StateFlow<Long> = repo.watchUniqueCountryCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
 
-    val recent: StateFlow<List<Achievement>> = repo.watchRecent(5)
+    val recent: StateFlow<List<Achievement>> = repo.watchRecent(6)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
-        viewModelScope.launch { repo.refresh() }
+        viewModelScope.launch {
+            repo.refreshCategories()
+            repo.refresh()
+        }
     }
 }
 
@@ -198,16 +207,18 @@ data class GeographyCountryGroup(
             .maxOrNull() ?: 0L
 }
 
+private val geographyKinds = setOf("country", "admin1", "admin2", "city")
+
 private fun filterAchievements(achievements: List<Achievement>, filter: String?): List<Achievement> =
     when {
         filter == null -> achievements
-        filter == "geography" -> achievements.filter { it.entityKind == "country" || it.entityKind == "admin1" }
+        filter == "geography" -> achievements.filter { it.entityKind in geographyKinds }
         filter.contains('.') -> achievements.filter { it.type == filter }
         else -> achievements.filter { it.type.startsWith("$filter.") }
     }
 
 private fun buildGeographyDirectory(achievements: List<Achievement>): List<GeographyCountryGroup> {
-    val geography = achievements.filter { it.entityKind == "country" || it.entityKind == "admin1" }
+    val geography = achievements.filter { it.entityKind in geographyKinds }
     val groupedByEntity = geography.groupBy { it.entityId }
         .mapValues { (_, visits) -> AchievementGroup(visits.sortedByDescending { it.timestamp }) }
 
@@ -215,11 +226,12 @@ private fun buildGeographyDirectory(achievements: List<Achievement>): List<Geogr
         .map { (countryId, visits) ->
             val directCountry = visits.firstOrNull { it.entityKind == "country" }
             val regions = groupedByEntity.values
-                .filter { it.place.entityKind == "admin1" && countryIdFor(it.place) == countryId }
-                .sortedByDescending { it.lastVisitedAt }
+                .filter { it.place.entityKind != "country" && countryIdFor(it.place) == countryId }
+                .sortedWith(compareBy<AchievementGroup> { kindOrder(it.place.entityKind) }.thenByDescending { it.lastVisitedAt })
             GeographyCountryGroup(
                 countryId = countryId,
                 countryName = directCountry?.locationName
+                    ?: visits.firstNotNullOfOrNull { countryNameFromSubtitle(it) }
                     ?: countryId.removePrefix("country:").uppercase(),
                 countryVisits = directCountry?.let { groupedByEntity[it.entityId] },
                 regions = regions,
@@ -228,18 +240,123 @@ private fun buildGeographyDirectory(achievements: List<Achievement>): List<Geogr
         .sortedByDescending { it.lastVisitedAt }
 }
 
-private fun countryIdFor(achievement: Achievement): String =
+private fun kindOrder(kind: String): Int = when (kind) {
+    "admin1" -> 0
+    "admin2" -> 1
+    else -> 2
+}
+
+/** County/city subtitles end with the country name: "Bavaria, Germany · pop. …". */
+private fun countryNameFromSubtitle(achievement: Achievement): String? =
     if (achievement.entityKind == "admin1") {
-        achievement.parentId ?: "country:${achievement.entityCode.substringBefore('.')}"
+        achievement.locationName?.takeIf { it.isNotBlank() && it != achievement.content }
+    } else if (achievement.entityKind == "admin2" || achievement.entityKind == "city") {
+        achievement.locationName
+            ?.substringBefore(" · pop.")
+            ?.substringAfterLast(", ")
+            ?.takeIf { it.isNotBlank() && it != achievement.content }
     } else {
-        achievement.entityId
+        null
     }
+
+private fun countryIdFor(achievement: Achievement): String = when {
+    achievement.entityKind == "country" -> achievement.entityId
+    achievement.parentId?.startsWith("country:") == true -> achievement.parentId
+    achievement.entityKind == "admin1" -> "country:${achievement.entityCode.substringBefore('.')}"
+    else -> "country:?"
+}
 
 class CheckInFormViewModel(
     private val repo: AchievementRepository,
     private val api: AchievementApi,
     initialSelection: CheckInSelection? = null,
 ) : ViewModel() {
+    /** Null while the user is still choosing what kind of thing to log. */
+    var selectedType by mutableStateOf<AchievementType?>(
+        if (initialSelection != null) AchievementType.GeographyCountry else null,
+    )
+        private set
+
+    /** Country/admin1 use the two-step country → region picker below. */
+    val usesPlacePicker: Boolean
+        get() = selectedType == AchievementType.GeographyCountry || selectedType == AchievementType.GeographyState
+
+    // Generic catalog search used by every other category.
+    var searchQuery by mutableStateOf("")
+        private set
+    var searchResults by mutableStateOf<List<CatalogPlace>>(emptyList())
+        private set
+    var searchLoading by mutableStateOf(false)
+        private set
+    var countryFilter by mutableStateOf<CatalogPlace?>(null)
+        private set
+    private var genericSearchJob: Job? = null
+
+    fun chooseType(type: AchievementType) {
+        selectedType = type
+        selectedPlace = null
+        error = null
+        searchQuery = ""
+        searchResults = emptyList()
+        countryFilter = null
+        if (!usesPlacePicker) startGenericSearch()
+    }
+
+    fun clearType() {
+        genericSearchJob?.cancel()
+        changeCountry()
+        selectedType = null
+        selectedPlace = null
+        searchQuery = ""
+        searchResults = emptyList()
+        countryFilter = null
+    }
+
+    fun updateSearchQuery(value: String) {
+        searchQuery = value
+        selectedPlace = null
+        startGenericSearch(debounce = true)
+    }
+
+    fun applyCountryFilter(place: CatalogPlace?) {
+        countryFilter = place
+        countryQuery = place?.name.orEmpty()
+        countryDropdownOpen = false
+        selectedPlace = null
+        startGenericSearch()
+    }
+
+    fun chooseResult(place: CatalogPlace) {
+        selectedPlace = place
+        error = null
+    }
+
+    fun clearResult() {
+        selectedPlace = null
+    }
+
+    private fun startGenericSearch(debounce: Boolean = false) {
+        val kind = selectedType?.kind ?: return
+        genericSearchJob?.cancel()
+        genericSearchJob = viewModelScope.launch {
+            if (debounce) delay(250)
+            searchLoading = true
+            error = null
+            try {
+                searchResults = api.searchCatalog(
+                    kind = kind,
+                    query = searchQuery.takeIf { it.isNotBlank() },
+                    parentId = countryFilter?.id,
+                    limit = 40,
+                )
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                error = t.message ?: "Could not search the catalog."
+            } finally {
+                searchLoading = false
+            }
+        }
+    }
     var countryQuery by mutableStateOf("")
     var regionQuery by mutableStateOf("")
     var countries by mutableStateOf<List<CatalogPlace>>(emptyList())
@@ -298,13 +415,19 @@ class CheckInFormViewModel(
 
     fun updateCountryQuery(value: String) {
         countryQuery = value
+        if (!usesPlacePicker && value.isBlank() && countryFilter != null) applyCountryFilter(null)
         selectedCountry = null
-        selectedPlace = null
+        if (usesPlacePicker) selectedPlace = null
         countryDropdownOpen = true
         startCountrySearch(value.takeIf { it.isNotBlank() }, debounce = true)
     }
 
     fun clearCountryQuery() {
+        if (!usesPlacePicker) {
+            applyCountryFilter(null)
+            countries = emptyList()
+            return
+        }
         countryQuery = ""
         selectedCountry = null
         selectedPlace = null
@@ -316,6 +439,11 @@ class CheckInFormViewModel(
     }
 
     fun chooseCountry(place: CatalogPlace) {
+        if (!usesPlacePicker) {
+            applyCountryFilter(place)
+            countries = emptyList()
+            return
+        }
         selectedCountry = place
         selectedPlace = null
         countryQuery = place.name
@@ -392,7 +520,7 @@ class CheckInFormViewModel(
         error = null
         viewModelScope.launch {
             try {
-                if (countryHasRegions && place.kind != "admin1") {
+                if (usesPlacePicker && countryHasRegions && place.kind != "admin1") {
                     error = "Select a state or province for this country."
                     return@launch
                 }

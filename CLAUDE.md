@@ -67,17 +67,23 @@ user_unlocks(user_id, entity_id, first_checked_in_at, last_checked_in_at, visit_
 
 ## Achievement Type Registry
 
-| type key | description |
-|---|---|
-| `geography.country` | Country visited |
-| `geography.state` | State or province visited |
-| `geography.city` | City visited |
-| `wildlife.animal` | Animal species observed |
-| `wildlife.plant` | Wild plant species observed |
-| `culture.museum` | Museum or gallery visited |
-| `entertainment.movie` | Movie watched |
-| `culinary.michelin` | Michelin-starred restaurant visited |
-| `heritage.unesco` | UNESCO World Heritage Site visited |
+| type key | catalog kind | description |
+|---|---|---|
+| `geography.country` | `country` | Country visited |
+| `geography.state` | `admin1` | State or province visited |
+| `geography.admin2` | `admin2` | County / district (GeoNames admin2) visited |
+| `geography.city` | `city` | City visited (GeoNames, pop. ≥ 15k) |
+| `wildlife.bird` | `bird` | Bird species observed (eBird taxonomy) |
+| `culinary.michelin` | `michelin` | Michelin-starred restaurant visited |
+| `heritage.unesco` | `unesco` | UNESCO World Heritage Site visited |
+| `heritage.unesco_tentative` | `unesco_tentative` | UNESCO Tentative List site visited |
+| `culture.museum` | `museum` | Museum or gallery visited |
+| `wildlife.animal`, `wildlife.plant`, `entertainment.movie` | — | Planned; no catalog yet |
+
+The server-side registry is `backend/app/categories.py`; the app mirror is
+`core/model/AchievementType.kt`. Keep them in step. `GET /v1/catalog` and
+`GET /v1/categories` are public (catalog data only); everything user-owned
+still needs a Firebase token.
 
 ## Security Rules Principles
 

@@ -65,8 +65,11 @@ fun ExploreScreen(onCheckIn: (CheckInSelection) -> Unit) {
         .map {
             MapPoint(
                 id = it.entityId,
-                title = it.locationName ?: it.content,
-                subtitle = "${it.entityKind} · ${it.entityCode}",
+                title = it.content,
+                subtitle = listOfNotNull(
+                    it.typeInfo?.let { type -> "${type.emoji} ${type.shortLabel}" },
+                    it.locationName?.takeIf { name -> name != it.content },
+                ).joinToString(" · "),
                 latitude = it.latitude!!,
                 longitude = it.longitude!!,
                 isCheckedIn = true,

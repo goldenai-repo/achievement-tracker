@@ -67,6 +67,8 @@ def test_checkin_creates_unique_unlock_and_preserves_visit_count(session) -> Non
     assert get_summary(session, "user-1") == {
         "checkinCount": 2,
         "uniqueUnlockCount": 1,
+        "countryCount": 1,
+        "admin1Count": 0,
         "byKind": {"country": 1},
     }
     assert len(list_checkins(session, "user-1", 50)) == 2
@@ -159,6 +161,8 @@ def test_delete_checkin_recalculates_unlock_and_removes_empty_place(session) -> 
     assert get_summary(session, user.uid) == {
         "checkinCount": 1,
         "uniqueUnlockCount": 1,
+        "countryCount": 1,
+        "admin1Count": 0,
         "byKind": {"country": 1},
     }
     unlock = session.get(UserUnlock, (user.uid, "country:US"))
@@ -171,6 +175,8 @@ def test_delete_checkin_recalculates_unlock_and_removes_empty_place(session) -> 
     assert get_summary(session, user.uid) == {
         "checkinCount": 0,
         "uniqueUnlockCount": 0,
+        "countryCount": 0,
+        "admin1Count": 0,
         "byKind": {},
     }
     assert session.get(UserUnlock, (user.uid, "country:US")) is None

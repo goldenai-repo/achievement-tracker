@@ -14,6 +14,8 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     create_engine,
+    inspect,
+    text,
 )
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
@@ -54,6 +56,10 @@ class CatalogEntity(Base):
     latitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     longitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     metadata_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    # Search helpers added for the multi-category catalog. Older rows may have
+    # NULL values; the API falls back to name/name_ascii/code matching.
+    search_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    rank_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=0.0)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -126,8 +132,40 @@ engine = _create_engine()
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
-def init_db() -> None:
-    Base.metadata.create_all(bind=engine)
+# Columns added after the first production deployment. create_all() does not
+# alter existing tables, so add them in place; every change here is additive.
+_ADDITIVE_COLUMNS = {
+    "catalog_entities": {
+        "search_text": "TEXT",
+        "rank_score": "FLOAT",
+    },
+}
+
+
+def _add_missing_columns(bind) -> None:
+    inspector = inspect(bind)
+    existing_tables = set(inspector.get_table_names())
+    for table, columns in _ADDITIVE_COLUMNS.items():
+        if table not in existing_tables:
+            continue
+        present = {column["name"] for column in inspector.get_columns(table)}
+        for name, ddl in columns.items():
+            if name not in present:
+                with bind.begin() as connection:
+                    connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+
+
+def init_db(bind=None) -> None:
+    bind = bind or engine
+    Base.metadata.create_all(bind=bind)
+    _add_missing_columns(bind)
+    with bind.begin() as connection:
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_catalog_kind_parent "
+                "ON catalog_entities (kind, parent_id)"
+            )
+        )
 
 
 def get_db() -> Generator[Session, None, None]:

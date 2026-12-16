@@ -43,18 +43,20 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.goldenai.achievements.core.country.countryFlagEmoji
 import com.goldenai.achievements.core.formatDate
 import com.goldenai.achievements.core.model.Achievement
+import com.goldenai.achievements.core.model.AchievementGroupKey
+import com.goldenai.achievements.core.model.AchievementType
+import com.goldenai.achievements.ui.components.BadgePill
+import com.goldenai.achievements.ui.components.CategoryIcon
+import com.goldenai.achievements.ui.theme.style
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.text.style.TextOverflow
 import com.goldenai.achievements.di.AppGraph
 import com.goldenai.achievements.ui.EmojiText
 import androidx.compose.material3.rememberDatePickerState
 
-private val logFilters = listOf(
-    "geography" to "🌍 Geography",
-    "wildlife" to "🦁 Wildlife",
-    "culture" to "🏛️ Culture",
-    "heritage" to "🏯 Heritage",
-    "entertainment" to "🎬 Entertainment",
-    "culinary" to "⭐ Culinary",
-)
+private val logFilters = AchievementGroupKey.entries
+    .filter { group -> AchievementType.trackable.any { it.group == group } }
+    .map { it.key to "${it.emoji} ${it.label}" }
 
 @Composable
 fun ListScreen(
@@ -92,7 +94,16 @@ fun ListScreen(
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Log", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text("Log", style = MaterialTheme.typography.headlineMedium)
+                selectedType?.let { AchievementType.fromKey(it) }?.let { type ->
+                    Text(
+                        "${type.emoji} ${type.label}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = type.style().accent,
+                    )
+                }
+            }
             if (selectionMode) {
                 Text(
                     "${selectedIds.size} selected",
@@ -126,7 +137,7 @@ fun ListScreen(
             }
             items(logFilters) { (filter, label) ->
                 FilterChip(
-                    selected = selectedType == filter,
+                    selected = selectedType?.substringBefore('.') == filter,
                     onClick = { vm.selectType(filter) },
                     label = { Text(label) },
                 )
@@ -148,7 +159,7 @@ fun ListScreen(
                 ) {
                     item {
                         Text(
-                            "Countries → regions → visit history",
+                            "Countries → regions, counties & cities → visits",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -236,12 +247,19 @@ fun ListScreen(
 
 @Composable
 private fun EmptyLogMessage() {
-    Text(
-        "Nothing here yet. Tap + to log an achievement.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(16.dp),
-    )
+    Column(
+        Modifier.fillMaxWidth().padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        EmojiText("🧭", style = MaterialTheme.typography.displaySmall)
+        Spacer(Modifier.height(8.dp))
+        Text("Nothing here yet", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Tap + to log your first one.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
@@ -258,16 +276,16 @@ private fun GeographyCountryRow(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                EmojiText(countryFlagEmoji(country.countryCode), style = MaterialTheme.typography.titleLarge)
+                EmojiText(countryFlagEmoji(country.countryCode), style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(country.countryName, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "${country.regions.size} region${if (country.regions.size == 1) "" else "s"} · " +
+                        "${country.regions.size} place${if (country.regions.size == 1) "" else "s"} · " +
                             "${country.visitCount} visit${if (country.visitCount == 1) "" else "s"} · " +
                             "Last ${formatDate(country.lastVisitedAt)}",
                         style = MaterialTheme.typography.bodySmall,
@@ -308,7 +326,7 @@ private fun RegionRow(
 
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            EmojiText("🗺️", style = MaterialTheme.typography.titleMedium)
+            CategoryIcon(place.typeInfo, size = 30.dp)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(place.content, style = MaterialTheme.typography.titleSmall)
@@ -381,14 +399,35 @@ private fun GroupedAchievementRow(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                EmojiText(place.typeInfo?.emoji ?: "🏆", style = MaterialTheme.typography.titleLarge)
+                CategoryIcon(place.typeInfo, size = 44.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(place.content, style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            place.content,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        place.subtype?.takeIf { it.isNotBlank() }?.let {
+                            Spacer(Modifier.width(6.dp))
+                            BadgePill(it, place.typeInfo.style().accent)
+                        }
+                    }
+                    place.locationName?.takeIf { it != place.content }?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Text(
                         "${group.visitCount} visit${if (group.visitCount == 1) "" else "s"} · " +
                             "Last ${formatDate(group.lastVisitedAt)}",

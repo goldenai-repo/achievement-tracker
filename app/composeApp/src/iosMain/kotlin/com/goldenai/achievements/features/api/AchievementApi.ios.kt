@@ -75,6 +75,20 @@ private class IosAchievementApi(
             parentId?.let { "&parent_id=${encode(it)}" }.orEmpty() +
             "&limit=$limit",
         serializer = kotlinx.serialization.builtins.ListSerializer(CatalogPlace.serializer()),
+        authRequired = false,
+    )
+
+    override suspend fun getCategories(): List<CategoryInfo> = decode(
+        method = "GET",
+        path = "/v1/categories",
+        serializer = kotlinx.serialization.builtins.ListSerializer(CategoryInfo.serializer()),
+        authRequired = false,
+    )
+
+    override suspend fun getCategoryRanking(kind: String, limit: Int): CategoryRankingResponse = decode(
+        method = "GET",
+        path = "/v1/rankings/category/${encode(kind)}?limit=$limit",
+        serializer = CategoryRankingResponse.serializer(),
     )
 
     override suspend fun listCheckins(limit: Int): List<CheckInResponse> = decode(
@@ -130,8 +144,9 @@ private class IosAchievementApi(
         path: String,
         body: String? = null,
         serializer: KSerializer<T>,
+        authRequired: Boolean = true,
     ): T {
-        val (code, response) = execute(method, path, body)
+        val (code, response) = execute(method, path, body, authRequired = authRequired)
         if (code !in 200..299) throw ApiException(code, response)
         return json.decodeFromString(serializer, response)
     }
@@ -150,9 +165,13 @@ private class IosAchievementApi(
         path: String,
         body: String?,
         forceRefreshToken: Boolean = false,
+        authRequired: Boolean = true,
     ): Pair<Int, String> {
+        // Public reference data (catalog, categories) also works in guest mode.
         val token = auth.idToken(forceRefresh = forceRefreshToken)
-            ?: throw IllegalStateException("Sign in to use the Achievement Tracker API.")
+        if (token == null && authRequired) {
+            throw IllegalStateException("Sign in to use the Achievement Tracker API.")
+        }
         val url = root + path
         val response = when (method) {
             "GET" -> client.get(url) {
@@ -181,9 +200,9 @@ private class IosAchievementApi(
         return response.status.value to text
     }
 
-    private fun io.ktor.client.request.HttpRequestBuilder.authHeaders(token: String) {
+    private fun io.ktor.client.request.HttpRequestBuilder.authHeaders(token: String?) {
         header("Accept", "application/json")
-        header("Authorization", "Bearer $token")
+        if (token != null) header("Authorization", "Bearer $token")
     }
 
     private fun encode(value: String): String = value.encodeURLParameter()

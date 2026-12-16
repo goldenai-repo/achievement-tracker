@@ -36,7 +36,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.goldenai.achievements.core.model.AchievementType
 import com.goldenai.achievements.di.AppGraph
+import com.goldenai.achievements.features.api.CategoryRankingEntry
+import com.goldenai.achievements.features.api.CategoryRankingResponse
+import com.goldenai.achievements.ui.EmojiText
+import com.goldenai.achievements.ui.theme.style
 import com.goldenai.achievements.features.api.AchievementApi
 import com.goldenai.achievements.features.api.GeographyRankingEntry
 import com.goldenai.achievements.features.api.GeographyRankingResponse
@@ -61,6 +66,27 @@ class RankingViewModel(
     val signedIn: Boolean
         get() = AppGraph.auth.currentUser != null
 
+    private val _categoryRanking = MutableStateFlow<CategoryRankingResponse?>(null)
+    val categoryRanking: StateFlow<CategoryRankingResponse?> = _categoryRanking.asStateFlow()
+
+    /** Loads the leaderboard for one non-geography catalog kind. */
+    fun loadCategory(kind: String) {
+        if (!signedIn) return
+        viewModelScope.launch {
+            _loading.value = true
+            _error.value = null
+            try {
+                _categoryRanking.value = api.getCategoryRanking(kind)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                _error.value = t.message ?: "Could not load this ranking."
+            } finally {
+                _loading.value = false
+            }
+        }
+    }
+
     fun refresh() {
         if (_loading.value) return
         if (!signedIn) {
@@ -84,12 +110,11 @@ class RankingViewModel(
     }
 }
 
-private val rankingCategories = listOf(
-    "geography" to "🌍 Geography",
-    "wildlife" to "🦁 Wildlife",
-    "culture" to "🏛️ Culture",
-    "heritage" to "🏯 Heritage",
-)
+private val rankingCategories: List<Pair<String, String>> =
+    listOf("geography" to "🌍 Regions") +
+        AchievementType.trackable
+            .filter { it != AchievementType.GeographyCountry && it != AchievementType.GeographyState }
+            .map { it.kind!! to "${it.emoji} ${it.shortLabel}" }
 
 @Composable
 fun RankingScreen(
@@ -101,8 +126,13 @@ fun RankingScreen(
     val error by vm.error.collectAsState()
     var selectedCategory by remember { mutableStateOf("geography") }
 
+    val categoryRanking by vm.categoryRanking.collectAsState()
+
     LaunchedEffect(AppGraph.auth.currentUser?.uid) {
         vm.refresh()
+    }
+    LaunchedEffect(selectedCategory, AppGraph.auth.currentUser?.uid) {
+        if (selectedCategory != "geography") vm.loadCategory(selectedCategory)
     }
 
     LazyColumn(
@@ -115,7 +145,7 @@ fun RankingScreen(
                 Column(Modifier.weight(1f)) {
                     Text("Ranking", style = MaterialTheme.typography.headlineMedium)
                     Text(
-                        "Compare your geographic footprint with other explorers.",
+                        "Compare your collections with other explorers.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -143,37 +173,44 @@ fun RankingScreen(
         }
 
         if (selectedCategory != "geography") {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    ),
-                ) {
-                    Text(
-                        "${rankingCategories.first { it.first == selectedCategory }.second} rankings are coming soon.",
-                        modifier = Modifier.padding(16.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            val type = AchievementType.fromKind(selectedCategory)
+            if (!vm.signedIn) {
+                item { SignInCard(onSignIn) }
+            } else if (loading && categoryRanking?.category != selectedCategory) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalArrangement = Arrangement.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+            } else {
+                val board = categoryRanking?.takeIf { it.category == selectedCategory }
+                if (board == null || board.entries.isEmpty()) {
+                    item {
+                        Card {
+                            Text(
+                                "No one has logged ${type?.label?.lowercase() ?: "this"} yet. Be the first!",
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                    }
+                } else {
+                    item {
+                        Text(
+                            "${type?.label ?: selectedCategory} · distinct entries",
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                    }
+                    val me = board.me
+                    val rows = board.entries.take(20)
+                    items(rows.size) { index -> CategoryRankRow(rows[index], type) }
+                    if (me != null && rows.none { it.isCurrentUser }) {
+                        item { CategoryRankRow(me, type) }
+                    }
                 }
             }
         } else {
         if (!vm.signedIn) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    ),
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Sign in to join the ranking", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Guest check-ins stay on this device and are not included in the global leaderboard.",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Button(onClick = onSignIn) { Text("Sign in") }
-                    }
-                }
-            }
+            item { SignInCard(onSignIn) }
         } else if (loading && ranking == null) {
             item {
                 Row(
@@ -239,6 +276,53 @@ fun RankingScreen(
                     OutlinedButton(onClick = vm::refresh) { Text("Retry") }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SignInCard(onSignIn: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Sign in to join the ranking", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Guest check-ins stay on this device and are not included in the global leaderboard.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Button(onClick = onSignIn) { Text("Sign in") }
+        }
+    }
+}
+
+@Composable
+private fun CategoryRankRow(entry: CategoryRankingEntry, type: AchievementType?) {
+    val accent = type.style().accent
+    val medal = when (entry.rank) {
+        1 -> "🥇"
+        2 -> "🥈"
+        3 -> "🥉"
+        else -> null
+    }
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = if (entry.isCurrentUser) accent.copy(alpha = 0.12f)
+            else MaterialTheme.colorScheme.surfaceContainerLowest,
+        ),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (medal != null) {
+                EmojiText(medal, style = MaterialTheme.typography.titleLarge, modifier = Modifier.width(36.dp))
+            } else {
+                Text("#${entry.rank}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.width(36.dp))
+            }
+            Text(
+                entry.displayName + if (entry.isCurrentUser) " (you)" else "",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f),
+            )
+            Text("${entry.uniqueCount}", style = MaterialTheme.typography.titleLarge, color = accent)
         }
     }
 }
