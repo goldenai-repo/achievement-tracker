@@ -30,14 +30,12 @@ actual fun GoogleSignInButton(
                 )
                 return@Button
             }
-            val hint =
-                if (preferExistingAccount) {
-                    AppGraph.auth.currentUser?.email?.trim()?.takeIf { it.isNotEmpty() }
-                } else {
-                    null
-                }
+            // The shared signature no longer says whether this is a link or a
+            // fresh sign-in (see e6370bf); a signed-in user with an email is
+            // linking or re-verifying, so let the picker prefer that account.
+            val hint = AppGraph.auth.currentUser?.email?.trim()?.takeIf { it.isNotEmpty() }
             host.signIn(
-                preferExistingAccount = preferExistingAccount,
+                preferExistingAccount = hint != null,
                 accountHint = hint,
                 listener = object : GoogleSignInResultListener {
                     override fun onIdToken(idToken: String) = deliverToken(idToken)

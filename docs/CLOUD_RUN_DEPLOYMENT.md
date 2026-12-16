@@ -82,9 +82,29 @@ SERVICE_URL="$(gcloud run services describe achievement-tracker-api \
 curl --fail "$SERVICE_URL/healthz"
 ```
 
-An unauthenticated request to `/v1/catalog` returning `401` is expected. The
-Android/Web client must send a Firebase ID token in the `Authorization: Bearer`
-header.
+Cloud Run's front end answers some paths ending in `z` itself, so `/healthz`
+can return Google's own 404 page even when the service is healthy. If it does,
+check a public endpoint instead:
+
+```bash
+curl --fail "$SERVICE_URL/v1/categories"
+```
+
+`/v1/catalog` and `/v1/categories` are public (catalog data only). Every
+user-owned endpoint needs a Firebase ID token in the `Authorization: Bearer`
+header and returns `401` without one.
+
+## After deploying a release that adds catalog kinds
+
+On startup `init_db()` adds any missing `catalog_entities` columns
+(`search_text`, `rank_score`). Then import the combined catalog through the
+Cloud SQL Auth Proxy, as described in
+[CATEGORY_CATALOGS.md](CATEGORY_CATALOGS.md):
+
+```bash
+DATABASE_URL=<proxy url> python -m scripts.import_catalog_artifact \
+  --artifact ../data/normalized/categories/catalog_all.jsonl
+```
 
 After the health check passes, update the Android and Web API base URL to the
 HTTPS Cloud Run URL. Local SQLite and local Proxy workflows remain available
