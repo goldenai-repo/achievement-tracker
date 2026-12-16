@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.auth import CurrentUser
+from app.categories import country_id_for, describe_entity
 from app.db import CatalogEntity, UserCheckin, UserUnlock, upsert_user
 
 
@@ -185,6 +186,19 @@ def update_checkin(
     return checkin
 
 
+def serialize_entity_summary(entity: CatalogEntity) -> dict:
+    return {
+        "id": entity.id,
+        "kind": entity.kind,
+        "code": entity.code,
+        "name": entity.name,
+        "parentId": entity.parent_id,
+        "latitude": entity.latitude,
+        "longitude": entity.longitude,
+        **describe_entity(entity),
+    }
+
+
 def serialize_checkin(checkin: UserCheckin, entity: Optional[CatalogEntity]) -> dict:
     # SQLite can return timezone-aware columns as naive datetimes. Normalize
     # every API timestamp to an explicit UTC ISO-8601 value for mobile clients.
@@ -194,17 +208,7 @@ def serialize_checkin(checkin: UserCheckin, entity: Optional[CatalogEntity]) -> 
         "id": checkin.id,
         "entityId": checkin.entity_id,
         "entity": (
-            {
-                "id": entity.id,
-                "kind": entity.kind,
-                "code": entity.code,
-                "name": entity.name,
-                "parentId": entity.parent_id,
-                "latitude": entity.latitude,
-                "longitude": entity.longitude,
-            }
-            if entity
-            else None
+serialize_entity_summary(entity) if entity else None
         ),
         "visitedAt": visited_at,
         "note": checkin.note,
@@ -239,15 +243,7 @@ def serialize_achievement(
     """Serialize one place with its repeated visit events grouped underneath."""
     return {
         "entityId": entity.id,
-        "entity": {
-            "id": entity.id,
-            "kind": entity.kind,
-            "code": entity.code,
-            "name": entity.name,
-            "parentId": entity.parent_id,
-            "latitude": entity.latitude,
-            "longitude": entity.longitude,
-        },
+        "entity": serialize_entity_summary(entity),
         "visitCount": unlock.visit_count,
         "firstVisitedAt": _utc(unlock.first_checked_in_at).isoformat().replace("+00:00", "Z"),
         "lastVisitedAt": _utc(unlock.last_checked_in_at).isoformat().replace("+00:00", "Z"),
@@ -322,14 +318,13 @@ def get_summary(db: Session, user_id: str) -> dict:
             )
         )
     )
+    # Any place-like check-in (a museum, a city, a UNESCO site...) implies the
+    # user was in that country; species such as birds have no country.
     country_ids = {
-        entity.id for entity in unlocked_entities if entity.kind == "country"
-    }
-    country_ids.update(
-        entity.parent_id
+        country_id
         for entity in unlocked_entities
-        if entity.kind == "admin1" and entity.parent_id
-    )
+        if (country_id := country_id_for(entity)) is not None
+    }
     admin1_ids = {
         entity.id for entity in unlocked_entities if entity.kind == "admin1"
     }

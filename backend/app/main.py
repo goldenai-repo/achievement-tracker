@@ -6,7 +6,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.auth import (
@@ -16,6 +16,7 @@ from app.auth import (
     require_recent_authentication,
 )
 from app.boundaries import geojson_bounds
+from app.categories import CATEGORY_KINDS, KINDS, describe_entity
 from app.checkins import (
     CheckInCreate,
     CheckInUpdate,
@@ -29,6 +30,7 @@ from app.checkins import (
 )
 from app.config import get_settings
 from app.db import CatalogEntity, User, UserCheckin, UserUnlock, get_db, init_db, upsert_user
+from app.rankings import get_category_ranking
 from app.rankings import get_geography_ranking as build_geography_ranking
 
 settings = get_settings()
@@ -172,9 +174,34 @@ def delete_me(
         raise HTTPException(status_code=500, detail="Could not delete application data") from exc
 
 
+@app.get("/v1/categories")
+def get_categories(db: Annotated[Session, Depends(get_db)]) -> list[dict]:
+    """Public registry of trackable kinds with the size of each catalog."""
+    totals = dict(
+        db.execute(
+            select(CatalogEntity.kind, func.count(CatalogEntity.id))
+            .where(CatalogEntity.active.is_(True))
+            .group_by(CatalogEntity.kind)
+        ).all()
+    )
+    return [
+        {
+            "kind": item.kind,
+            "typeKey": item.type_key,
+            "group": item.group,
+            "label": item.label,
+            "labelZh": item.label_zh,
+            "emoji": item.emoji,
+            "searchHint": item.search_hint,
+            "isPlace": item.is_place,
+            "total": int(totals.get(item.kind, 0)),
+        }
+        for item in CATEGORY_KINDS
+    ]
+
+
 @app.get("/v1/catalog")
 def get_catalog(
-    _: Annotated[CurrentUser, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     request: Request,
     kind: str = Query(default="country"),
@@ -182,10 +209,12 @@ def get_catalog(
     parent_id: Optional[str] = Query(default=None, max_length=160),
     limit: int = Query(default=25, ge=1, le=500),
 ) -> list[dict]:
-    if kind not in {"country", "admin1"}:
+    """Search public reference data. No user data is returned, so guests and
+    signed-in users share this endpoint (guest check-ins sync later)."""
+    if kind not in KINDS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="kind must be country or admin1",
+            detail="kind must be one of " + ", ".join(KINDS),
         )
     query = select(CatalogEntity).where(
         CatalogEntity.kind == kind,
@@ -193,32 +222,53 @@ def get_catalog(
     )
     if parent_id:
         query = query.where(CatalogEntity.parent_id == parent_id)
-    if q and q.strip():
-        term = f"%{q.strip().lower()}%"
+    order_by = []
+    term_text = (q or "").strip().lower()
+    if term_text:
+        term = f"%{term_text}%"
         query = query.where(
             or_(
                 func.lower(CatalogEntity.name).like(term),
                 func.lower(CatalogEntity.name_ascii).like(term),
                 func.lower(CatalogEntity.code).like(term),
+                CatalogEntity.search_text.like(term),
             )
         )
-    entities = db.scalars(query.order_by(CatalogEntity.name).limit(limit))
-    return [
-        {
-            "id": entity.id,
-            "kind": entity.kind,
-            "code": entity.code,
-            "name": entity.name,
-            "nameAscii": entity.name_ascii,
-            "parentId": entity.parent_id,
-            "latitude": entity.latitude,
-            "longitude": entity.longitude,
-            "boundaryGeoJsonUrl": entity.metadata_json.get("boundary_geojson_url")
-            or _local_boundary_url(request, entity),
-            "bounds": _local_boundary_bounds(entity),
-        }
-        for entity in entities
-    ]
+        # Exact and prefix matches first, so "Paris" beats "Parish Museum".
+        order_by.append(
+            case(
+                (func.lower(CatalogEntity.name) == term_text, 0),
+                (func.lower(CatalogEntity.name).like(f"{term_text}%"), 1),
+                else_=2,
+            )
+        )
+    order_by.extend(
+        [func.coalesce(CatalogEntity.rank_score, 0).desc(), CatalogEntity.name, CatalogEntity.id]
+    )
+    entities = db.scalars(query.order_by(*order_by).limit(limit))
+    return [serialize_catalog_entity(request, entity) for entity in entities]
+
+
+def serialize_catalog_entity(request: Request, entity: CatalogEntity) -> dict:
+    is_geo_area = entity.kind in ("country", "admin1")
+    return {
+        "id": entity.id,
+        "kind": entity.kind,
+        "code": entity.code,
+        "name": entity.name,
+        "nameAscii": entity.name_ascii,
+        "parentId": entity.parent_id,
+        "latitude": entity.latitude,
+        "longitude": entity.longitude,
+        "boundaryGeoJsonUrl": (
+            entity.metadata_json.get("boundary_geojson_url")
+            or _local_boundary_url(request, entity)
+        )
+        if is_geo_area
+        else None,
+        "bounds": _local_boundary_bounds(entity) if is_geo_area else None,
+        **describe_entity(entity),
+    }
 
 
 def _local_boundary_url(request: Request, entity: CatalogEntity) -> Optional[str]:
@@ -339,3 +389,15 @@ def get_geography_ranking_endpoint(
     limit: int = Query(default=50, ge=1, le=100),
 ) -> dict:
     return build_geography_ranking(db, current_user.uid, limit)
+
+
+@app.get("/v1/rankings/category/{kind}")
+def get_category_ranking_endpoint(
+    kind: str,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    limit: int = Query(default=50, ge=1, le=100),
+) -> dict:
+    if kind not in KINDS:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown category")
+    return get_category_ranking(db, current_user.uid, kind, limit)

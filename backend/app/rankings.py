@@ -119,3 +119,61 @@ def get_geography_ranking(
             else None
         ),
     }
+
+
+def get_category_ranking(
+    db: Session,
+    current_user_id: str,
+    kind: str,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """Leaderboard by distinct unlocked entities of one catalog kind."""
+    counts = (
+        select(
+            UserCheckin.user_id.label("user_id"),
+            func.count(func.distinct(UserCheckin.entity_id)).label("unique_count"),
+            func.count(UserCheckin.id).label("checkin_count"),
+        )
+        .join(CatalogEntity, CatalogEntity.id == UserCheckin.entity_id)
+        .where(
+            UserCheckin.deleted_at.is_(None),
+            CatalogEntity.active.is_(True),
+            CatalogEntity.kind == kind,
+        )
+        .group_by(UserCheckin.user_id)
+        .subquery("category_counts")
+    )
+    ranked = select(
+        counts.c.user_id,
+        counts.c.unique_count,
+        counts.c.checkin_count,
+        func.rank().over(order_by=desc(counts.c.unique_count)).label("rank"),
+    ).subquery("category_ranked")
+    columns = (
+        ranked.c.user_id,
+        ranked.c.rank,
+        ranked.c.unique_count,
+        ranked.c.checkin_count,
+        User.display_name,
+    )
+    base = select(*columns).join(User, User.firebase_uid == ranked.c.user_id)
+    rows = db.execute(
+        base.order_by(ranked.c.rank.asc(), ranked.c.user_id.asc()).limit(limit)
+    ).mappings().all()
+    current_row = db.execute(base.where(ranked.c.user_id == current_user_id)).mappings().first()
+
+    def entry(row: Any) -> dict[str, Any]:
+        return {
+            "rank": int(row["rank"]),
+            "displayName": _display_name(row["display_name"]),
+            "uniqueCount": int(row["unique_count"]),
+            "checkinCount": int(row["checkin_count"]),
+            "isCurrentUser": row["user_id"] == current_user_id,
+        }
+
+    return {
+        "category": kind,
+        "primaryMetric": "uniqueEntities",
+        "entries": [entry(row) for row in rows],
+        "me": entry(current_row) if current_row is not None else None,
+    }

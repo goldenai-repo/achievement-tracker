@@ -569,12 +569,17 @@ private fun StatCard(
     description: String,
     modifier: Modifier = Modifier,
 ) {
-    Card(modifier = modifier.height(92.dp)) {
+    Card(
+        modifier = modifier.height(96.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        ),
+    ) {
         Column(
             Modifier.padding(14.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(value, style = MaterialTheme.typography.headlineSmall)
+            Text(value, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
             Text(label, style = MaterialTheme.typography.titleSmall)
             Text(
                 description,

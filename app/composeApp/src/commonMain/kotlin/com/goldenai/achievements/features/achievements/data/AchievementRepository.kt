@@ -10,10 +10,12 @@ import com.goldenai.achievements.core.parseIsoUtc
 import com.goldenai.achievements.core.randomUuid
 import com.goldenai.achievements.core.runCatchingSuspendResult
 import com.goldenai.achievements.core.model.Achievement
+import com.goldenai.achievements.core.model.AchievementType
 import com.goldenai.achievements.db.AchievementDatabase
 import com.goldenai.achievements.db.AchievementEntity
 import com.goldenai.achievements.features.api.AchievementApi
 import com.goldenai.achievements.features.api.CatalogPlace
+import com.goldenai.achievements.features.api.CategoryInfo
 import com.goldenai.achievements.features.api.CheckInRequest
 import com.goldenai.achievements.features.api.CheckInResponse
 import com.goldenai.achievements.features.api.CheckInUpdateRequest
@@ -39,6 +41,20 @@ class AchievementRepository(
     private val q = db.achievementQueries
     private val _summary = MutableStateFlow<com.goldenai.achievements.features.api.SummaryResponse?>(null)
     val summary: StateFlow<com.goldenai.achievements.features.api.SummaryResponse?> = _summary.asStateFlow()
+    private val _categories = MutableStateFlow<List<CategoryInfo>>(emptyList())
+
+    /** Server category registry with catalog totals; empty until first load. */
+    val categories: StateFlow<List<CategoryInfo>> = _categories.asStateFlow()
+
+    /** Loads public category totals. Works in guest mode. */
+    suspend fun refreshCategories() {
+        try {
+            _categories.value = api.getCategories()
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            // Totals are decorative; the dashboard still works without them.
+        }
+    }
 
     fun watchAll(): Flow<List<Achievement>> =
         q.selectAll().asFlow().mapToList(Dispatchers.Default).map { rows -> rows.map { it.toModel() } }
@@ -51,6 +67,11 @@ class AchievementRepository(
 
     fun watchCountsByType(): Flow<Map<String, Long>> =
         q.countsByType().asFlow().mapToList(Dispatchers.Default)
+            .map { rows -> rows.associate { it.type to it.cnt } }
+
+    /** Distinct places/species per type key (repeat visits count once). */
+    fun watchUniqueCountsByType(): Flow<Map<String, Long>> =
+        q.uniqueCountsByType().asFlow().mapToList(Dispatchers.Default)
             .map { rows -> rows.associate { it.type to it.cnt } }
 
     fun watchPendingCount(): Flow<Long> =
@@ -81,6 +102,8 @@ class AchievementRepository(
     }
 
     suspend fun refresh(): AppResult<Unit> = runCatchingSuspendResult("Could not load check-ins") {
+        if (_categories.value.isEmpty()) refreshCategories()
+        if (auth.currentUser == null) return@runCatchingSuspendResult
         val uid = auth.currentUser?.uid
         if (uid != null) prepareAccount(uid)
         val remote = api.listCheckins()
@@ -133,10 +156,11 @@ class AchievementRepository(
                         entityCode = place.code,
                         parentId = place.parentId,
                         type = place.toAchievementType(),
+                        subtype = place.badge,
                         timestamp = timestamp,
                         latitude = place.latitude,
                         longitude = place.longitude,
-                        locationName = place.name,
+                        locationName = place.displayLocation(),
                         content = place.name,
                         notes = notes?.takeIf { it.isNotBlank() },
                         createdAt = nowEpochMillis(),
@@ -265,8 +289,8 @@ class AchievementRepository(
     private fun upsertLocal(response: CheckInResponse, pendingSync: Long) {
         val place = response.entity ?: CatalogPlace(
             id = response.entityId,
-            kind = "country",
-            code = response.entityId.removePrefix("country:"),
+            kind = response.entityId.substringBefore(':', "country"),
+            code = response.entityId.substringAfter(':'),
             name = response.entityId,
         )
         upsertLocal(response.toModel(place), pendingSync)
@@ -308,8 +332,9 @@ private fun CheckInResponse.toModel(place: CatalogPlace = entity ?: error("Missi
     entityCode = place.code,
     parentId = place.parentId,
     type = place.toAchievementType(),
+    subtype = place.badge,
     timestamp = parseIsoUtc(visitedAt),
-    locationName = place.name,
+    locationName = place.displayLocation(),
     content = place.name,
     notes = note,
     latitude = latitude ?: place.latitude,
@@ -318,10 +343,19 @@ private fun CheckInResponse.toModel(place: CatalogPlace = entity ?: error("Missi
     updatedAt = parseIsoUtc(createdAt),
 )
 
-private fun CatalogPlace.toAchievementType(): String = when (kind) {
-    "country" -> "geography.country"
-    "admin1" -> "geography.state"
-    else -> "geography.city"
+private fun CatalogPlace.toAchievementType(): String =
+    AchievementType.fromKind(kind)?.key ?: AchievementType.GeographyCountry.key
+
+/**
+ * Secondary line stored with a visit. Country rows keep their own name here
+ * because the geography directory reads country names from it; admin1 rows
+ * store their country name; other kinds store the server subtitle, prefixed
+ * by the Chinese name when known.
+ */
+internal fun CatalogPlace.displayLocation(): String = when (kind) {
+    "country" -> name
+    "admin1" -> subtitle ?: name
+    else -> listOfNotNull(localName, subtitle).joinToString(" · ").ifBlank { name }
 }
 
 fun AchievementEntity.toModel(): Achievement = Achievement(

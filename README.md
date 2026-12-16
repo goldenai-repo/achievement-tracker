@@ -18,14 +18,18 @@ Most people accumulate rich life experiences but have no structured way to recor
 
 ### Achievement Categories
 
-| Category | What You Track |
-|---|---|
-| **Geography** | Countries, states/provinces, and cities you have visited |
-| **Wildlife** | Animal species and wild plant species you have observed in nature |
-| **Culture** | Museums and galleries you have visited |
-| **Entertainment** | Movies you have watched |
-| **Culinary** | Michelin-starred restaurants you have dined at |
-| **Heritage** | UNESCO World Heritage Sites you have visited |
+| Category | What You Track | Catalog size (Dec 2026 build) |
+|---|---|---|
+| **Geography** | Countries, states/provinces, counties/districts (admin2) and cities (pop. ≥ 15k) | 233 · 3,243 · 47,742 · 34,291 |
+| **Birds** | Every species in the eBird/Clements taxonomy, with Chinese names | 11,028 |
+| **Culinary** | Michelin 1–3 star restaurants (Bib Gourmand excluded) | 3,925 |
+| **Heritage** | UNESCO World Heritage Sites and the UNESCO Tentative List | 1,277 · 1,868 |
+| **Culture** | Notable museums and galleries (Wikidata, ≥ 5 Wikipedia language editions) | 8,949 |
+| **Planned** | Other wildlife, wild plants, movies | — |
+
+Any check-in at a place (restaurant, museum, heritage site, region or city)
+also counts its country. How the catalogs are built is in
+[docs/CATEGORY_CATALOGS.md](docs/CATEGORY_CATALOGS.md).
 
 ### Record Structure
 Every achievement submission includes:

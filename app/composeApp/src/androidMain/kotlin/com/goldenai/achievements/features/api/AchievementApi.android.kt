@@ -57,6 +57,20 @@ private class AndroidAchievementApi(
             parentId?.let { "&parent_id=${encode(it)}" }.orEmpty() +
             "&limit=$limit",
         serializer = kotlinx.serialization.builtins.ListSerializer(CatalogPlace.serializer()),
+        authRequired = false,
+    )
+
+    override suspend fun getCategories(): List<CategoryInfo> = request(
+        method = "GET",
+        path = "/v1/categories",
+        serializer = kotlinx.serialization.builtins.ListSerializer(CategoryInfo.serializer()),
+        authRequired = false,
+    )
+
+    override suspend fun getCategoryRanking(kind: String, limit: Int): CategoryRankingResponse = request(
+        method = "GET",
+        path = "/v1/rankings/category/${encode(kind)}?limit=$limit",
+        serializer = CategoryRankingResponse.serializer(),
     )
 
     override suspend fun listCheckins(limit: Int): List<CheckInResponse> = request(
@@ -112,14 +126,20 @@ private class AndroidAchievementApi(
         path: String,
         body: String? = null,
         serializer: KSerializer<T>,
+        authRequired: Boolean = true,
     ): T = withContext(Dispatchers.IO) {
-        val token = auth.idToken() ?: throw IllegalStateException("Sign in to use the Achievement Tracker API.")
+        // Public reference data (catalog, categories) works in guest mode; a
+        // token is still attached when the user happens to be signed in.
+        val token = auth.idToken()
+        if (token == null && authRequired) {
+            throw IllegalStateException("Sign in to use the Achievement Tracker API.")
+        }
         val connection = (URL(root + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 15_000
             readTimeout = 20_000
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("Authorization", "Bearer $token")
+            if (token != null) setRequestProperty("Authorization", "Bearer $token")
             if (body != null) {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
